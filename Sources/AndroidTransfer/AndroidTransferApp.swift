@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addItem(to: editMenu, "Deselect All", #selector(deselectAll), "a", [.command, .option])
         editMenu.addItem(.separator())
         addItem(to: editMenu, "Download", #selector(download), "s")
+        addItem(to: editMenu, "Upload Files to Android…", #selector(upload), "u", [.command, .shift])
         addItem(to: editMenu, "Delete…", #selector(deleteSelection), "\u{8}")
         editMenuItem.submenu = editMenu
         NSApplication.shared.mainMenu = menu
@@ -75,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func selectAll() { model.selectAll() }
     @objc private func deselectAll() { model.deselectAll() }
     @objc private func download() { model.downloadSelected() }
+    @objc private func upload() { model.uploadFiles() }
     @objc private func deleteSelection() { model.deleteSelected() }
 
     /// Arrow keys move the selection (Shift extends it), Return opens, Escape deselects, Delete deletes.
@@ -187,11 +189,6 @@ struct ContentView: View {
             get: { model.errorMessage != nil },
             set: { if !$0 { model.dismissError() } }
         )) {
-            if model.canReleaseMTPInterfaceAndRetry {
-                Button("Release macOS Camera Service and Retry") {
-                    model.retryAfterReleasingMTPInterface()
-                }
-            }
             Button("OK", action: model.dismissError)
         } message: {
             Text(model.errorMessage ?? "")
@@ -267,6 +264,12 @@ struct ContentView: View {
                     .disabled(model.isBusy || model.selectedFiles.isEmpty)
                 Button("Download", action: model.downloadSelected)
                     .disabled(model.isBusy || !model.canDownload)
+                Button(action: model.uploadFiles) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .help("Upload files to the current Android folder")
+                .accessibilityLabel("Upload files")
+                .disabled(model.isBusy)
             }.padding()
             Divider()
             if let scan = model.locationScan, !model.isLoadingFolder {

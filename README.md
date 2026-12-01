@@ -32,7 +32,7 @@ git pull --ff-only
 ./install.sh
 ```
 
-The script automatically replaces only an app with the expected bundle identifier and prints the location of a backup in a hidden folder inside `~/Applications`. Check that the update works before removing the backup. It does not update the source automatically. The `--update` option is still accepted but is no longer required.
+The script replaces only an app with the expected bundle identifier and does not retain a backup. It verifies and stages the new app before removing the old one; if the final move fails, no previous copy is kept. It does not update the source automatically. The `--update` option is still accepted but is no longer required.
 
 ### Install a shared app bundle
 
@@ -151,7 +151,7 @@ Android Transfer caches what it reads from the phone so that browsing feels fast
 - **Thumbnails and photo locations** are saved on disk in `~/Library/Caches/local.androidtransfer.app`, so they appear instantly after reconnecting or relaunching. Entries are keyed by the device's serial number, the file's path, size and modification time, so edited or replaced files are read again. The thumbnail cache is trimmed automatically when it grows past 300 MB.
 - Choose **Android Transfer › Clear Cache** to remove all cached data.
 
-Reconnect if the device disconnects or changes USB mode. If macOS's camera service is holding the MTP interface, the connection error offers **Release macOS Camera Service and Retry**. Choosing it force-restarts only the named macOS MTP camera services (`ptpcamerad` and `mscamerad-xpc`) before one retry; this can briefly interrupt Image Capture/Photos camera import. Folder downloads, multiple-device selection, uploads, and automatic USB detection are not yet supported. An interrupted transfer uses a temporary `.part` file in the destination directory, which the app attempts to remove on failure.
+Use **Upload** to copy one or more files from the Mac into the currently open Android folder. Existing names are not overwritten. If macOS's camera service prevents the app from opening the MTP device, Android Transfer automatically restarts only the named camera claimants (`ptpcamerad` and `mscamerad-xpc`) and retries once. This can briefly interrupt Image Capture/Photos camera import. Folder downloads, multiple-device selection, and automatic USB detection are not yet supported. An interrupted download uses a temporary `.part` file in the destination directory, which the app attempts to remove on failure.
 
 ## Library choice and references
 
