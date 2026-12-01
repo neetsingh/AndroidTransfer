@@ -5,11 +5,11 @@ import TransferCore
 
 struct MTPFailure: LocalizedError {
     let message: String
-    let canReleaseMTPInterfaceClaimant: Bool
+    let canAttemptCameraServiceRecovery: Bool
 
-    init(message: String, canReleaseMTPInterfaceClaimant: Bool = false) {
+    init(message: String, canAttemptCameraServiceRecovery: Bool = false) {
         self.message = message
-        self.canReleaseMTPInterfaceClaimant = canReleaseMTPInterfaceClaimant
+        self.canAttemptCameraServiceRecovery = canAttemptCameraServiceRecovery
     }
 
     var errorDescription: String? { message }
@@ -77,14 +77,35 @@ final class MTPService {
         return messages.isEmpty ? fallback : "\(fallback)\n\(messages.joined(separator: "\n"))"
     }
 
-    func connect(releasingMTPInterfaceClaimants: Bool = false) async throws -> ConnectedDevice {
+    func connect() async throws -> ConnectedDevice {
+        do {
+            return try await connectAttempt()
+        } catch let initialFailure as MTPFailure where initialFailure.canAttemptCameraServiceRecovery {
+            NSLog("Could not open MTP device; automatically restarting macOS camera claimants and retrying once.")
+            do {
+                try await perform {
+                    try Self.releaseMTPInterfaceClaimants()
+                }
+            } catch {
+                throw MTPFailure(
+                    message: "\(initialFailure.localizedDescription)\n\nAutomatic camera-service recovery failed: \(error.localizedDescription)"
+                )
+            }
+            do {
+                return try await connectAttempt()
+            } catch {
+                throw MTPFailure(
+                    message: "Automatic camera-service retry failed.\n\(error.localizedDescription)"
+                )
+            }
+        }
+    }
+
+    private func connectAttempt() async throws -> ConnectedDevice {
         try await perform {
             if let device = self.device {
                 LIBMTP_Release_Device(device)
                 self.device = nil
-            }
-            if releasingMTPInterfaceClaimants {
-                try Self.releaseMTPInterfaceClaimants()
             }
             var rawDevices: UnsafeMutablePointer<LIBMTP_raw_device_t>?
             var count: Int32 = 0
@@ -104,7 +125,7 @@ final class MTPService {
             guard let device = LIBMTP_Open_Raw_Device_Uncached(rawDevices) else {
                 throw MTPFailure(
                     message: "Could not open the device. Unlock it, select File transfer / MTP, and close other apps using it.",
-                    canReleaseMTPInterfaceClaimant: true
+                    canAttemptCameraServiceRecovery: true
                 )
             }
             self.device = device
@@ -313,6 +334,56 @@ final class MTPService {
             LIBMTP_Clear_Errorstack(device)
             guard LIBMTP_Delete_Object(device, file.id) == 0 else {
                 throw MTPFailure(message: self.errorMessage(device, fallback: "Could not delete \(file.name)."))
+            }
+        }
+    }
+
+    func upload(
+        _ source: URL,
+        toStorage storageID: UInt32,
+        parentID: UInt32,
+        progress: @escaping (UInt64, UInt64) -> Void
+    ) async throws {
+        try await perform {
+            let device = try self.connectedDevice()
+            let attributes: [FileAttributeKey: Any]
+            do {
+                attributes = try FileManager.default.attributesOfItem(atPath: source.path)
+            } catch {
+                throw MTPFailure(message: "Could not read \(source.lastPathComponent): \(error.localizedDescription)")
+            }
+            guard attributes[.type] as? FileAttributeType == .typeRegular else {
+                throw MTPFailure(message: "\(source.lastPathComponent) is not a regular file.")
+            }
+            guard let size = (attributes[.size] as? NSNumber)?.uint64Value else {
+                throw MTPFailure(message: "Could not determine the size of \(source.lastPathComponent).")
+            }
+            guard let metadata = LIBMTP_new_file_t() else {
+                throw MTPFailure(message: "Could not prepare \(source.lastPathComponent) for transfer.")
+            }
+            defer { LIBMTP_destroy_file_t(metadata) }
+            guard let name = source.lastPathComponent.withCString({ strdup($0) }) else {
+                throw MTPFailure(message: "Could not prepare the file name for transfer.")
+            }
+            metadata.pointee.filename = name
+            metadata.pointee.filesize = size
+            metadata.pointee.modificationdate = time_t(
+                ((attributes[.modificationDate] as? Date) ?? Date()).timeIntervalSince1970
+            )
+            metadata.pointee.filetype = LIBMTP_FILETYPE_UNKNOWN
+            metadata.pointee.storage_id = storageID
+            metadata.pointee.parent_id = parentID
+
+            let handler = ProgressHandler(progress)
+            LIBMTP_Clear_Errorstack(device)
+            let result = source.path.withCString {
+                LIBMTP_Send_File_From_File(
+                    device, $0, metadata, progressCallback, Unmanaged.passUnretained(handler).toOpaque()
+                )
+            }
+            withExtendedLifetime(handler) {}
+            guard result == 0 else {
+                throw MTPFailure(message: self.errorMessage(device, fallback: "Could not upload \(source.lastPathComponent)."))
             }
         }
     }

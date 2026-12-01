@@ -4,7 +4,7 @@ set -eu
 usage() {
     echo "Usage: ./install.sh [--update]"
     echo "Build from source and install Android Transfer in ~/Applications."
-    echo "An existing installation is replaced and backed up automatically."
+    echo "An existing installation is replaced without retaining a backup."
     echo "  --update    Accepted for compatibility; replacement is automatic."
 }
 
@@ -114,19 +114,12 @@ ditto "$app_source" "$stage/Android Transfer.app"
 codesign --verify --deep --strict "$stage/Android Transfer.app"
 
 check_existing
-if [ -e "$destination" ] || [ -L "$destination" ]; then
-    backup=$(mktemp -d "$applications/.android-transfer-backup.XXXXXX")
-    mv "$destination" "$backup/Android Transfer.app"
-    if ! mv "$stage/Android Transfer.app" "$destination"; then
-        echo "Installation failed. Restoring the previous app." >&2
-        if ! mv "$backup/Android Transfer.app" "$destination"; then
-            echo "Restore failed; the previous app is at $backup/Android Transfer.app" >&2
-        fi
-        exit 1
-    fi
-    echo "Previous app saved at: $backup/Android Transfer.app"
-else
-    mv "$stage/Android Transfer.app" "$destination"
+if [ -e "$destination" ]; then
+    rm -rf "$destination"
+fi
+if ! mv "$stage/Android Transfer.app" "$destination"; then
+    echo "Installation failed after removing the previous app; no backup was retained." >&2
+    exit 1
 fi
 
 echo "Installed: $destination"

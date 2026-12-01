@@ -28,7 +28,6 @@ final class BrowserModel: ObservableObject {
     @Published var isBusy = false
     @Published var status = "Connect an Android device to get started."
     @Published var errorMessage: String?
-    @Published private(set) var canReleaseMTPInterfaceAndRetry = false
     @Published var progress: Double?
     @Published var isLoadingFolder = false
     @Published private(set) var isRevalidating = false
@@ -154,22 +153,7 @@ final class BrowserModel: ObservableObject {
     }
 
     func connect() {
-        connect(releasingMTPInterfaceClaimants: false)
-    }
-
-    func retryAfterReleasingMTPInterface() {
-        guard canReleaseMTPInterfaceAndRetry else { return }
-        connect(releasingMTPInterfaceClaimants: true)
-    }
-
-    func dismissError() {
-        errorMessage = nil
-        canReleaseMTPInterfaceAndRetry = false
-    }
-
-    private func connect(releasingMTPInterfaceClaimants: Bool) {
         guard !isBusy else { return }
-        canReleaseMTPInterfaceAndRetry = false
         errorMessage = nil
         resetThumbnails()
         stopLocationScan()
@@ -187,9 +171,7 @@ final class BrowserModel: ObservableObject {
         selectionState.clear()
         Task {
             do {
-                let device = try await service.connect(
-                    releasingMTPInterfaceClaimants: releasingMTPInterfaceClaimants
-                )
+                let device = try await service.connect()
                 deviceName = device.name
                 deviceIdentity = device.cacheIdentity
                 storages = device.storages
@@ -198,16 +180,16 @@ final class BrowserModel: ObservableObject {
             } catch {
                 setFiles([])
                 status = deviceName == nil ? "Not connected." : "Could not read folder."
-                canReleaseMTPInterfaceAndRetry = !releasingMTPInterfaceClaimants
-                    && (error as? MTPFailure)?.canReleaseMTPInterfaceClaimant == true
-                errorMessage = canReleaseMTPInterfaceAndRetry
-                    ? "\(error.localizedDescription)\n\nChoosing the retry force-restarts macOS's camera service and may briefly interrupt camera import in Photos or Image Capture."
-                    : error.localizedDescription
+                errorMessage = error.localizedDescription
             }
             isLoadingFolder = false
             isBusy = false
             startBackgroundWork()
         }
+    }
+
+    func dismissError() {
+        errorMessage = nil
     }
 
     func chooseStorage(_ storage: Storage) {
@@ -757,6 +739,94 @@ final class BrowserModel: ObservableObject {
             } catch {
                 status = "Transfer failed."
                 errorMessage = error.localizedDescription
+            }
+            progress = nil
+            isBusy = false
+            startBackgroundWork()
+        }
+    }
+
+    func uploadFiles() {
+        guard !isBusy, let storage, deviceName != nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Choose files to copy to Android"
+        panel.prompt = "Upload"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        uploadMany(panel.urls, storageID: storage.id, parentID: folders.last?.id ?? rootID)
+    }
+
+    private func uploadMany(_ sources: [URL], storageID: UInt32, parentID: UInt32) {
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
+        previewScan = nil
+        stopLocationScan()
+        stopRevalidation()
+        isBusy = true
+        progress = 0
+        status = "Preparing upload..."
+        let key = listingKey
+
+        Task { [self] in
+            var uploaded = 0
+            var issues: [String] = []
+            do {
+                let items = try sources.map { source -> (url: URL, size: UInt64) in
+                    let values = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+                    guard values.isRegularFile == true, let size = values.fileSize, size >= 0 else {
+                        throw MTPFailure(message: "\(source.lastPathComponent) is not a readable file.")
+                    }
+                    return (source, UInt64(size))
+                }
+                let destinationFiles = try await service.list(storageID: storageID, parentID: parentID)
+                let totalBytes = max(1, items.reduce(UInt64(0)) { $0 + $1.size })
+                var finishedBytes: UInt64 = 0
+                var names = Set(destinationFiles.map { $0.name.lowercased() })
+                for (index, item) in items.enumerated() {
+                    let name = item.url.lastPathComponent
+                    let normalizedName = name.lowercased()
+                    guard names.insert(normalizedName).inserted else {
+                        issues.append("\(name): a file with this name already exists in the destination folder.")
+                        finishedBytes += item.size
+                        progress = min(1, Double(finishedBytes) / Double(totalBytes))
+                        continue
+                    }
+
+                    status = "Uploading \(index + 1) of \(items.count): \(name)"
+                    let base = finishedBytes
+                    do {
+                        try await service.upload(item.url, toStorage: storageID, parentID: parentID) { [weak self] sent, _ in
+                            DispatchQueue.main.async {
+                                guard let self, self.isBusy, self.progress != nil else { return }
+                                self.progress = min(1, Double(base + sent) / Double(totalBytes))
+                            }
+                        }
+                        uploaded += 1
+                    } catch {
+                        issues.append("\(name): \(error.localizedDescription)")
+                    }
+                    finishedBytes += item.size
+                    progress = min(1, Double(finishedBytes) / Double(totalBytes))
+                }
+
+                do {
+                    let listing = try await service.list(storageID: storageID, parentID: parentID)
+                    listingCache[key] = listing
+                    setFiles(listing)
+                } catch {
+                    issues.append("Could not refresh the Android folder: \(error.localizedDescription)")
+                }
+                status = "Uploaded \(uploaded) of \(items.count) file\(items.count == 1 ? "" : "s")."
+            } catch {
+                status = "Upload failed."
+                errorMessage = "Could not start the upload.\n\n\(error.localizedDescription)"
+            }
+            if !issues.isEmpty {
+                let shown = issues.prefix(10).joined(separator: "\n")
+                let more = issues.count > 10 ? "\n…and \(issues.count - 10) more." : ""
+                errorMessage = "Upload completed with issues:\n\n\(shown)\(more)"
             }
             progress = nil
             isBusy = false
