@@ -54,21 +54,21 @@ brew install libmtp pkgconf
 ./build-app.sh
 ```
 
-The build creates `dist/Android Transfer.app`, bundles the locally installed libmtp and libusb libraries and their license texts, and applies an ad-hoc signature. Review license and redistribution obligations before sharing it.
+The build creates `.build/Android Transfer.app`, bundles the locally installed libmtp and libusb libraries and their license texts, and applies an ad-hoc signature. Keeping the generated app in the hidden build directory prevents Spotlight from listing both the build copy and the installed app. Review license and redistribution obligations before sharing it.
 
 Build on a Mac with the same processor architecture as the target Mac, and verify all three binaries. `arm64` is Apple silicon; `x86_64` is Intel. The `minos` shown for each binary must not exceed the target's macOS version:
 
 ```sh
 for binary in \
-  "dist/Android Transfer.app/Contents/MacOS/AndroidTransfer" \
-  "dist/Android Transfer.app/Contents/Frameworks/libmtp.9.dylib" \
-  "dist/Android Transfer.app/Contents/Frameworks/libusb-1.0.0.dylib"
+  ".build/Android Transfer.app/Contents/MacOS/AndroidTransfer" \
+  ".build/Android Transfer.app/Contents/Frameworks/libmtp.9.dylib" \
+  ".build/Android Transfer.app/Contents/Frameworks/libusb-1.0.0.dylib"
 do
   echo "$binary"
   lipo -archs "$binary"
   vtool -show-build "$binary"
 done
-codesign --verify --deep --strict --verbose=2 "dist/Android Transfer.app"
+codesign --verify --deep --strict --verbose=2 ".build/Android Transfer.app"
 ```
 
 Homebrew libraries may require a newer macOS version than the app's macOS 13 minimum. If any binary is incompatible, build with compatible libraries and toolchain, then test on the target macOS version before sharing. For example, libraries with a macOS 27 minimum will not run on macOS 13.
@@ -76,14 +76,14 @@ Homebrew libraries may require a newer macOS version than the app's macOS 13 min
 Create a ZIP that preserves the app bundle, and transfer it to the target Mac:
 
 ```sh
-ditto -c -k --sequesterRsrc --keepParent "dist/Android Transfer.app" "dist/Android Transfer.zip"
+ditto -c -k --sequesterRsrc --keepParent ".build/Android Transfer.app" "dist/Android Transfer.zip"
 ```
 
 Do not enable the App Sandbox: libmtp requires direct USB access. For broader distribution without first-launch warnings, use an Apple Developer ID signature and notarization rather than the script's ad-hoc signature.
 
 ### Run from source
 
-If you prefer to build directly on the target Mac, follow the build steps above and open `dist/Android Transfer.app`, or run from the source directory:
+If you prefer to build directly on the target Mac, follow the build steps above and open `.build/Android Transfer.app`, or run from the source directory:
 
 ```sh
 swift run AndroidTransfer
@@ -151,7 +151,7 @@ Android Transfer caches what it reads from the phone so that browsing feels fast
 - **Thumbnails and photo locations** are saved on disk in `~/Library/Caches/local.androidtransfer.app`, so they appear instantly after reconnecting or relaunching. Entries are keyed by the device's serial number, the file's path, size and modification time, so edited or replaced files are read again. The thumbnail cache is trimmed automatically when it grows past 300 MB.
 - Choose **Android Transfer › Clear Cache** to remove all cached data.
 
-Reconnect if the device disconnects or changes USB mode. Folder downloads, multiple-device selection, uploads, and automatic USB detection are not yet supported. An interrupted transfer uses a temporary `.part` file in the destination directory, which the app attempts to remove on failure.
+Reconnect if the device disconnects or changes USB mode. If macOS's camera service is holding the MTP interface, the connection error offers **Release macOS Camera Service and Retry**. Choosing it force-restarts only the named macOS MTP camera services (`ptpcamerad` and `mscamerad-xpc`) before one retry; this can briefly interrupt Image Capture/Photos camera import. Folder downloads, multiple-device selection, uploads, and automatic USB detection are not yet supported. An interrupted transfer uses a temporary `.part` file in the destination directory, which the app attempts to remove on failure.
 
 ## Library choice and references
 

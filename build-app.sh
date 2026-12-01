@@ -19,7 +19,7 @@ for file in "$MTP_LIB" "$USB_LIB" "$MTP_PREFIX/include/libmtp.h" "$MTP_PREFIX/CO
 done
 swift build -c release -Xcc -I"$MTP_PREFIX/include" -Xlinker -L"$MTP_PREFIX/lib" -Xlinker -L"$LIBUSB_PREFIX/lib"
 BIN_DIR="$(swift build -c release --show-bin-path)"
-APP="dist/Android Transfer.app"
+APP=".build/Android Transfer.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources/Licenses"
 for library in "$APP/Contents/Frameworks/libmtp.9.dylib" "$APP/Contents/Frameworks/libusb-1.0.0.dylib"; do
     if [ -f "$library" ]; then chmod u+w "$library"; fi

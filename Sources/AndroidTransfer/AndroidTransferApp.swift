@@ -185,9 +185,14 @@ struct ContentView: View {
         }
         .alert("Android Transfer", isPresented: Binding(
             get: { model.errorMessage != nil },
-            set: { if !$0 { model.errorMessage = nil } }
+            set: { if !$0 { model.dismissError() } }
         )) {
-            Button("OK") { model.errorMessage = nil }
+            if model.canReleaseMTPInterfaceAndRetry {
+                Button("Release macOS Camera Service and Retry") {
+                    model.retryAfterReleasingMTPInterface()
+                }
+            }
+            Button("OK", action: model.dismissError)
         } message: {
             Text(model.errorMessage ?? "")
         }
