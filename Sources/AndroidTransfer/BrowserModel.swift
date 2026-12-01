@@ -28,6 +28,7 @@ final class BrowserModel: ObservableObject {
     @Published var isBusy = false
     @Published var status = "Connect an Android device to get started."
     @Published var errorMessage: String?
+    @Published private(set) var canReleaseMTPInterfaceAndRetry = false
     @Published var progress: Double?
     @Published var isLoadingFolder = false
     @Published private(set) var isRevalidating = false
@@ -153,7 +154,23 @@ final class BrowserModel: ObservableObject {
     }
 
     func connect() {
+        connect(releasingMTPInterfaceClaimants: false)
+    }
+
+    func retryAfterReleasingMTPInterface() {
+        guard canReleaseMTPInterfaceAndRetry else { return }
+        connect(releasingMTPInterfaceClaimants: true)
+    }
+
+    func dismissError() {
+        errorMessage = nil
+        canReleaseMTPInterfaceAndRetry = false
+    }
+
+    private func connect(releasingMTPInterfaceClaimants: Bool) {
         guard !isBusy else { return }
+        canReleaseMTPInterfaceAndRetry = false
+        errorMessage = nil
         resetThumbnails()
         stopLocationScan()
         stopRevalidation()
@@ -170,7 +187,9 @@ final class BrowserModel: ObservableObject {
         selectionState.clear()
         Task {
             do {
-                let device = try await service.connect()
+                let device = try await service.connect(
+                    releasingMTPInterfaceClaimants: releasingMTPInterfaceClaimants
+                )
                 deviceName = device.name
                 deviceIdentity = device.cacheIdentity
                 storages = device.storages
@@ -179,7 +198,11 @@ final class BrowserModel: ObservableObject {
             } catch {
                 setFiles([])
                 status = deviceName == nil ? "Not connected." : "Could not read folder."
-                errorMessage = error.localizedDescription
+                canReleaseMTPInterfaceAndRetry = !releasingMTPInterfaceClaimants
+                    && (error as? MTPFailure)?.canReleaseMTPInterfaceClaimant == true
+                errorMessage = canReleaseMTPInterfaceAndRetry
+                    ? "\(error.localizedDescription)\n\nChoosing the retry force-restarts macOS's camera service and may briefly interrupt camera import in Photos or Image Capture."
+                    : error.localizedDescription
             }
             isLoadingFolder = false
             isBusy = false

@@ -59,7 +59,7 @@ if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists libmtp; then
     exit 1
 fi
 "$script_dir/build-app.sh"
-app_source="$script_dir/dist/Android Transfer.app"
+app_source="$script_dir/.build/Android Transfer.app"
 
 if [ ! -d "$app_source" ]; then
     echo "App bundle not found: $app_source" >&2

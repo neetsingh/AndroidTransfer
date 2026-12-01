@@ -5,6 +5,13 @@ import TransferCore
 
 struct MTPFailure: LocalizedError {
     let message: String
+    let canReleaseMTPInterfaceClaimant: Bool
+
+    init(message: String, canReleaseMTPInterfaceClaimant: Bool = false) {
+        self.message = message
+        self.canReleaseMTPInterfaceClaimant = canReleaseMTPInterfaceClaimant
+    }
+
     var errorDescription: String? { message }
 }
 
@@ -70,11 +77,14 @@ final class MTPService {
         return messages.isEmpty ? fallback : "\(fallback)\n\(messages.joined(separator: "\n"))"
     }
 
-    func connect() async throws -> ConnectedDevice {
+    func connect(releasingMTPInterfaceClaimants: Bool = false) async throws -> ConnectedDevice {
         try await perform {
             if let device = self.device {
                 LIBMTP_Release_Device(device)
                 self.device = nil
+            }
+            if releasingMTPInterfaceClaimants {
+                try Self.releaseMTPInterfaceClaimants()
             }
             var rawDevices: UnsafeMutablePointer<LIBMTP_raw_device_t>?
             var count: Int32 = 0
@@ -92,7 +102,10 @@ final class MTPService {
                     : "No MTP device found. Check the phone's USB mode and connection.")
             }
             guard let device = LIBMTP_Open_Raw_Device_Uncached(rawDevices) else {
-                throw MTPFailure(message: "Could not open the device. Unlock it, select File transfer / MTP, and close other apps using it.")
+                throw MTPFailure(
+                    message: "Could not open the device. Unlock it, select File transfer / MTP, and close other apps using it.",
+                    canReleaseMTPInterfaceClaimant: true
+                )
             }
             self.device = device
             do {
@@ -125,6 +138,25 @@ final class MTPService {
                 LIBMTP_Release_Device(device)
                 self.device = nil
                 throw error
+            }
+        }
+    }
+
+    private static func releaseMTPInterfaceClaimants() throws {
+        for name in ["ptpcamerad", "mscamerad-xpc"] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            process.arguments = ["-9", "-x", name]
+            do {
+                try process.run()
+            } catch {
+                throw MTPFailure(message: "Could not restart macOS's \(name) camera service: \(error.localizedDescription)")
+            }
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 || process.terminationStatus == 1 else {
+                throw MTPFailure(
+                    message: "Could not restart macOS's \(name) camera service (exit code \(process.terminationStatus))."
+                )
             }
         }
     }
